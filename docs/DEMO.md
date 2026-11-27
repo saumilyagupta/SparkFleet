@@ -48,6 +48,10 @@ Open the `http://127.0.0.1:8765/?token=...` link it prints.
 ## The demo, step by step
 
 ### 1. The cluster and the machines (2 min)
+
+![The cluster at a glance](images/dashboard-cluster.png)
+*What the evaluator is looking at: master ALIVE, 3/3 workers, 72 cores, four physical nodes, live CPU and Spark-core load.*
+
 - Dashboard **Cluster at a glance**: master ALIVE, 3/3 workers, 72 cores, 4/4 physical.
 - **Physical nodes** cards: the hostnames (cselab2pc36, cselab4pc27, …), HP Pro Tower 280 G9, i7-13700 with 24 cores, 15.3 GB, and the "bare metal" badge (`virt=none`).
 - Say: *"systemd-detect-virt would print kvm, vmware or docker inside a VM or container. All four print none."*
@@ -66,6 +70,9 @@ Explain the pipeline using README.md and SETUP.md:
 4. `up` does all of the above in one command, and adding a machine is one line plus `up --limit`.
 
 Show the dashboard's **Key registry** and **Audit log** panels.
+
+![The steps the tool takes](images/dashboard-operations.png)
+*This is the panel to point at while you explain the pipeline: every step is a button, and the live log underneath prints the command, the host it ran on, and the driver output.*
 
 ### 3. Word Count live (2 min)
 - Dashboard, then **Run Word Count now**. You can also run `.venv\Scripts\python -m clusterctl run --input corpus.txt --partitions 72` in a terminal.
@@ -106,6 +113,9 @@ Show the dashboard's **Key registry** and **Audit log** panels.
 ### 5. The evidence report (1 min)
 - Dashboard, then **Generate evidence report**, then open it. You can also run `.venv\Scripts\python -m clusterctl evidence`.
 - It is one offline page with every proof: status, topology, machines, Word Count, recovery, job history and setup. You can print it to PDF and submit it.
+
+![The full dashboard](images/dashboard-full.png)
+*The complete dashboard as the evaluator sees it, every panel stacked: cluster status, live load, physical nodes, Word Count, failure recovery, the scaling benchmark, job history, the evidence report, host cards, the vault, the action buttons, the live log, the key registry and the audit log. This one image is the whole project on a single page.*
 
 ## Bonus round: advanced demos (if time allows, 5–8 min)
 

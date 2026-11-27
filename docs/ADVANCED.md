@@ -13,6 +13,9 @@ These four extras go beyond the assignment. Each one answers a question an evalu
 
 ## 1. History Server and live load
 
+![The full dashboard](images/dashboard-full.png)
+*The dashboard in full. **Live load** is the second panel; **History Server** results and **Job history** are further down.*
+
 **What it is**
 - The Spark History Server runs on the master as the systemd service `spark-history`. It rebuilds the full Spark UI for finished applications from the event logs the driver writes to `/opt/spark-data/events`.
 - The dashboard's **Live load** panel samples every machine every 3 seconds through SSH, reading `/proc/stat`, `/proc/meminfo` and `/proc/loadavg`. It plots each machine's CPU next to the number of cores Spark is using on it, taken from the master's `/json/`.
@@ -44,6 +47,9 @@ These four extras go beyond the assignment. Each one answers a question an evalu
 **Results**
 
 Measured on 27 Nov 2026: 36 runs, all matching the single-machine count (`docs/results/bench-20261127-020353.json`):
+
+![The scaling chart inside the evidence report](results/evidence-report-full.png)
+*The scaling chart, rendered in the offline evidence report: median time and speedup for each input size against the number of workers.*
 
 | Input | 1 worker | 2 workers | 3 workers | Speedup (3 w) | Efficiency |
 |-------|---------|-----------|-----------|---------------|-----------|

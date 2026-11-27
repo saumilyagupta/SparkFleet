@@ -68,6 +68,17 @@ python -m venv .venv
 
 Leave out `--jump` if your laptop can reach the machines directly.
 
+## What the cluster and the dashboard look like
+
+![The cluster at a glance](docs/images/dashboard-cluster.png)
+*The dashboard header while the cluster is running: master ALIVE with 3/3 workers and 72 cores, live CPU and Spark-core load per machine, the four physical machines, and the Word Count result.*
+
+![The full dashboard](docs/images/dashboard-full.png)
+*Every dashboard panel stacked: cluster status, live load, physical nodes, Word Count, failure recovery, the scaling benchmark, job history, the evidence report, the host cards, the vault, the action buttons, the live log, the key registry and the audit log.*
+
+![The operations buttons and the live log](docs/images/dashboard-operations.png)
+*The steps the tool takes in the system, driven from the browser: buttons for the failure demo, shuffle, straggler and cascade faults, master failover, the benchmark, the evidence report and the archive, with the live log of every step below them.*
+
 ## Adding machines later (5 or 100)
 
 You can add machines in any of these ways:

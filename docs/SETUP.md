@@ -121,6 +121,11 @@ master: ALIVE  workers alive: 3  cores: 72  memory: 43932 MB
 
 `verify` reads the master's JSON endpoint, `http://172.22.68.221:8080/json/`. It runs that request on the master over SSH, so it works even though the laptop has no route to port 8080.
 
+The same health is visible in `python -m clusterctl dashboard`:
+
+![The cluster at a glance](images/dashboard-cluster.png)
+*The dashboard's **Cluster at a glance** and **Live load** panels after `up`: master ALIVE, 3/3 workers, 72 cores, 43,932 MB, each machine's CPU next to the Spark cores it is running.*
+
 To open the web UIs in the laptop's browser, start the tunnel:
 
 ```powershell
@@ -176,6 +181,11 @@ To check correctness, we counted the same file on one machine with `jobs/local_c
 ```powershell
 python -m clusterctl demo failure --input corpus.txt
 ```
+
+The same demo runs from the dashboard. Its **Operations** panel has one button for each step the tool takes in the system, and the **Live log** underneath streams the driver output as it happens:
+
+![The operations buttons and the live log](images/dashboard-operations.png)
+*Every step the system can take, from the browser: Word Count, the failure demo, the shuffle, straggler and cascade faults, master failover, the scaling benchmark, the evidence report and the archive. Below them, the live log shows exactly what the tool is running on the cluster.*
 
 See [REPORT.md](REPORT.md#failure-recovery) for the timeline of our run, the driver log lines, and an explanation of how Spark recovered.
 

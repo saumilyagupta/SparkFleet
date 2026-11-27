@@ -27,6 +27,9 @@ Group project, IBD course. Team 2.
   └─────────────────────────────────────────────────────────────────────────────────┘
 ```
 
+![The cluster at a glance](images/dashboard-cluster.png)
+*The dashboard one minute after `up`: the same topology, measured live — master ALIVE with 3/3 workers at 72 cores, each machine's CPU next to the Spark cores it is running.*
+
 - **Cluster manager:** Spark standalone. The master tracks workers through heartbeats and hands out executors.
 - **Deploy mode:** client. The driver (`spark-submit`) runs on system-01, next to the master.
 - **Storage:** each node has the input at the same local path. `clusterctl data push` copies it there and checks it with SHA-256. We have no HDFS.
