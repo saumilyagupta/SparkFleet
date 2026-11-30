@@ -35,6 +35,8 @@ Every one of these runs produced an answer identical to the single-machine count
 
 Finally, a scaling benchmark of 36 runs showed a **2.28× speedup with 3 workers on a 2 GB input**, at 76% efficiency. On a 100 MB input the speedup was negligible, which is the behaviour Amdahl's law predicts when fixed overheads dominate.
 
+The system is also **dynamic**: it is not bound to these four machines. Each cluster is defined by one project folder holding its own inventory, encrypted vault, SSH keys and results, so a second, third or Nth cluster can be created and operated independently of the others, from the same tool (Section 2.3). Section 9 inventories every feature, and Section 10 states precisely what is ours and what comes from Spark.
+
 ---
 
 ## 1. Introduction
@@ -48,7 +50,9 @@ The assignment had four requirements:
 3. Demonstrate the working cluster and explain the setup and the code.
 4. Show and explain **how Spark recovers from a failure**.
 
-We went further. The whole setup is automated and repeatable, and it is designed to grow from 4 machines to 100. We added a dashboard and an offline evidence report. We also tested four more kinds of failure and measured how performance scales with the number of workers.
+We went further. The whole setup is automated and repeatable, and it is designed to grow from 4 machines to 100. More than that, the system is **dynamic**: it is not tied to these four machines. Any number of *independent* clusters can exist side by side, each with its own machine list, its own encrypted passwords, its own SSH keys and its own results, and each driven by the same one-command tool (Section 2.3). We added a dashboard and an offline evidence report. We also tested four more kinds of failure and measured how performance scales with the number of workers.
+
+Section 2.3 shows how that dynamism works, Section 9 inventories every feature the system has, and Section 10 states plainly what we do that a freshly installed Spark does not.
 
 ---
 
@@ -102,6 +106,41 @@ The software is the same on every node: OpenJDK 17.0.21, Python 3.12 and Spark 3
 
 ![Live dashboard](results/dashboard-final.png)
 *Figure 1: The live dashboard during a Word Count run. It shows the cluster status, per-machine CPU and Spark cores in use, the physical-machine cards, the Word Count result, the failure-recovery timeline, the scaling chart and the job history.*
+
+### 2.3 A dynamic system: any number of independent clusters
+
+`clusterctl` does not hard-code this lab. Everything it touches is derived from one **project root**: the current working directory, or the folder named by the `CLUSTERCTL_HOME` environment variable (`clusterctl/paths.py:17-19`). A cluster is therefore nothing but a folder containing four files and folders:
+
+| Under the project root | What it holds | Shared between clusters? |
+|------------------------|---------------|--------------------------|
+| `inventory.yaml` | the machine list (name, IP, user, role, ports) and the cluster settings | No |
+| `secrets.vault` | the host passwords, encrypted | No |
+| `keys/` | the control key, pinned host keys, the key registry and the audit log | No |
+| `results/` | the run summaries, demo reports and logs | No |
+
+Because all four are **relative to the root**, a different root is a different cluster. There is no global config file, no `~/.clusterctl` state and no shared credential store. The only `Path.home()` in `clusterctl/` is in `jump.py`, and it reads the SSH client config, which merely names the bastion. `ProjectPaths.discover()` is the single place a cluster is identified; everything downstream (`Context.build`, the CLI, the dashboard) is handed that object, so no module can quietly reach for a different cluster's files.
+
+Hosts are validated before they are ever contacted: a name must match `^[a-z][a-z0-9-]{0,62}$`, an IP must parse as a real address, a user must match `USER_RE`, a role must be `master` or `worker`, and unknown keys in the YAML are rejected rather than ignored (`clusterctl/inventory.py:221-234`). A typo cannot silently become a fifth machine.
+
+What that means in practice:
+
+- **Adding machines is data, not code.** One `inventory add` line (or a CSV row, or a re-import of `systems.json`) is enough for a new machine to be picked up by `bootstrap`, `provision`, `start` and `verify`. Nothing in the tool names a machine. A 5th, 20th or 100th node is the same operation as the 4th.
+- **Clusters do not see each other.** Each cluster has its own master, its own 7077 endpoint, its own vault and its own **control key**. Two clusters are two unrelated trust domains: the key installed on one cluster cannot log into the other.
+- **The dashboard is per cluster.** `clusterctl dashboard --port <N>` serves one project root and binds to 127.0.0.1 only. Two roots need two dashboard ports, and neither dashboard can act on the other's machines.
+- **Two roots must not share machines in practice.** The ports are configurable in `inventory.yaml` (`master_port`, `master_ui_port`, `worker_ui_port`, …), but the systemd unit names and the `/etc/hosts` block are per node. A second root pointed at the same PCs would overwrite the first root's units and hosts entry. So the clusters are independent by construction, and the machines they own are separate too: independence comes from separate hardware, from separate state.
+- **Results never collide.** Every cluster writes its own `results/` folder, and `clusterctl archive` copies from that folder into `docs/results/` only after scanning the bytes for secrets.
+
+We verified this rather than assumed it. This was checked as a rehearsal on the control laptop, with two empty roots and placeholder IPs — no second set of lab machines existed. The point of the check is the isolation, not the hardware: two roots, two unrelated trust domains.
+
+| Check | `alpha` | `beta` |
+|-------|---------|--------|
+| Control key fingerprint | `SHA256:s0w7U2g7tyygTYFTGqTutgjjAAY2Xmsz+P3w2Zjtrpw` | `SHA256:kU1FXb1eITRDGW3tOz5pJNiLbPtoXPsNiNqbnn8isB0` |
+| Hosts after importing two into `alpha` | `alpha-a`, `alpha-b` | *(none)* |
+| Vault after importing two into `alpha` | 2 passwords stored | *(empty)* |
+
+`beta` was read through `CLUSTERCTL_HOME=/tmp/mc/beta` and saw nothing of `alpha`: not the hosts, not the passwords, not the key. A `vault remove` in `alpha` afterwards changed `alpha`'s vault only; `beta` stayed empty.
+
+**What this is and is not.** It is *multi-cluster*: an arbitrary number of clusters, each managed independently from one laptop. It is **not** a scheduler that federates clusters, moves jobs between them or shares data across them. A job is submitted to one master by one `spark-submit`, exactly as Spark defines it; what we added is the ability to own and operate many such clusters without them interfering. Concurrency inside one cluster remains Spark's own: the dashboard runs one job at a time per root (`JobManager.start` refuses a second), and we run the failure experiments one at a time, which keeps them deterministic. Where two roots would fight over a local port, the tool steps aside: `tunnel` moves to the next free port (`PORT_SEARCH = 20` in `tunnel.py`) and `dashboard` takes `--port`.
 
 ---
 
@@ -382,7 +421,7 @@ We also tested turning HA off again. Setting `ha_enabled: false` and re-running 
 
 ## 8. Engineering quality
 
-- **Tests:** 303 automated tests cover the inventory, vault, key registry, templates, provisioning helpers, log parsing, scenarios, HA configuration, dashboard routes and the archive's secret scanning.
+- **Tests:** 324 automated tests cover the inventory, vault, key registry, templates, provisioning helpers, log parsing, scenarios, HA configuration, dashboard routes and the archive's secret scanning.
 - **Independent code review:** every feature was reviewed before it was used live. Findings were fixed with regression tests, for example a deadlock in the dashboard sampler and the guarantee that every fault demo restores the cluster even if something fails midway.
 - **Security**
   - Passwords are encrypted at rest and never sent to the jump host.
@@ -394,19 +433,147 @@ We also tested turning HA off again. Setting `ha_enabled: false` and re-running 
 
 ---
 
-## 9. Conclusion
+## 9. The system, feature by feature
+
+This is the complete inventory of what `clusterctl` and the dashboard do, as implemented in `clusterctl/` (5,823 lines of Python in 34 modules (`clusterctl/` and its `dashboard/`)) and exercised by 324 automated tests in 20 test modules. Every row below corresponds to a command in Appendix A or a route in the dashboard.
+
+**Machines and fleet management**
+
+| Feature | What it does |
+|---------|--------------|
+| Inventory as data | `inventory.yaml` holds each host's name, IP, user, role, port, cores and memory, plus cluster settings. Strictly validated: unknown keys are rejected, host names must match `^[a-z][a-z0-9-]{0,62}$`, exactly one master |
+| Add/remove machines | `inventory add / remove / import <csv>` — a new machine is a data change, then `up --limit <name>` provisions only it |
+| Import from `systems.json` | One step turns the lab's credential file into an inventory plus encrypted vault; the first system becomes master unless `--master` says otherwise, and it **refuses** to make the control laptop the master |
+| Optional jump host | `jump_host` names a `~/.ssh/config` alias; every connection is opened as a `direct-tcpip` channel through it (what `ssh -J` does), and the option can be left empty for a direct LAN |
+| Several clusters | Each project root is a separate cluster with its own inventory, vault, keys and results (Section 2.3) |
+
+**Credentials and trust**
+
+| Feature | What it does |
+|---------|--------------|
+| Encrypted vault | `secrets.vault`: key from scrypt (N=2^15, r=8, p=1), data in Fernet (AES-128-CBC + HMAC-SHA256). Master password from env var, `.vault-pass` file or prompt |
+| Password-free operation after setup | Passwords are used twice — first contact, and `sudo`. Everything else is key-based |
+| Key bootstrap | Pins host keys (a changed key is refused), installs the laptop's ed25519 control key, creates a per-node key, authorizes the master's key on the workers |
+| Key registry and audit log | Every key placed: fingerprint, owner, hosts, status. Append-only event log. `keys list / audit / revoke`; a revocation removes the key from `authorized_keys` on the cluster |
+| Least exposure | `sudo` passwords go over stdin, never the command line; secrets are scannable and scanned on archive |
+
+**Provisioning**
+
+| Feature | What it does |
+|---------|--------------|
+| Idempotent steps | Each phase checks state before changing it; re-running `up` changes nothing |
+| Preflight | Proves `sudo` works, OS is Debian-family, ≥ 2 GB free on `/`, and every node can reach every peer's port 22 |
+| Package install | OpenJDK 17 (with 11 and 21 available) and Python 3 |
+| Python version consistency | Driver and executors must run the same Python minor version; PySpark fails otherwise, so it is checked, not assumed |
+| Verified Spark download | Each node downloads the release itself and the official SHA-512 is compared against apache.org |
+| Templated config | `spark-env.sh` and `spark-defaults.conf` generated from templates that fail on any missing value |
+| systemd units | `spark-master`, `spark-worker`, `spark-history`, `zookeeper`: `Restart=on-failure`, `RestartSec=5`, `SuccessExitStatus=143` so a deliberate stop stays stopped |
+| Hosts and firewall | A managed block in `/etc/hosts`, plus ufw rules for peers and admin UI ports when ufw is active |
+| Bring-up | `up` = bootstrap → provision → start (master first) → verify (poll the master's `/json/` until every worker is ALIVE), in parallel across hosts (16 at a time) |
+| Reversible | Turning a feature off in the inventory makes `provision` stop, disable and delete the units that are no longer needed |
+
+**Running work**
+
+| Feature | What it does |
+|---------|--------------|
+| Data distribution | Upload once to the master, then fan out over the LAN; every copy checked with SHA-256 |
+| Corpus generation | Deterministic synthetic input of any size (`data generate <MB>`, fixed seed, Zipf-like frequencies) so a rerun gives the same answer |
+| Word Count | `run --input --partitions --top`; records the driver's own counters, the top words, and a result hash |
+| Scaling benchmark | `bench --sizes --repeats --max-workers`: 4 sizes × 3 worker counts × 3 repeats, median of each triple, speedup and efficiency computed from the measurements |
+
+**Failure experiments**
+
+| Feature | What it does |
+|---------|--------------|
+| Worker killed mid-job | Polls the running job's REST API, picks a worker with active tasks, stops it, waits for the job, compares results byte for byte |
+| Worker killed during the shuffle | Same, timed at the shuffle read |
+| Slow worker | Throttles one node to a single core to provoke speculative execution |
+| Two workers lost | Kills a second worker after the first |
+| Master failover | ZooKeeper ensemble (3 nodes, 3.8.8, admin server off to avoid a port clash with the Spark UI), standby master, measured time to election, and a new job submitted afterwards to prove the survivor actually works |
+| Guaranteed restore | Every experiment restores the cluster even when a step fails midway — a test covers that path |
+
+**Observation, evidence and reporting**
+
+| Feature | What it does |
+|---------|--------------|
+| Status | Cluster health from the master's `/json/`: workers ALIVE, cores, memory, applications |
+| Facts | Hardware/OS identity per node from DMI tables — the proof that these are real physical machines |
+| Monitor | Samples `/proc/stat`, `/proc/meminfo`, `/proc/loadavg` every 3 s and shows CPU next to the Spark cores in use |
+| History | Applications the master has run; the History Server rebuilds the full UI for finished apps, including failed and retried attempts |
+| HA status | Which master is ALIVE and which is STANDBY, plus ZooKeeper modes |
+| Evidence report | One self-contained offline HTML page: topology, physical facts, Word Count, scaling, recovery, history, setup proof. No passwords or keys |
+| Archive with secret scan | Copies results into `docs/results/` for committing, but refuses any file containing a vault secret in raw, JSON-, HTML- or URL-escaped form, or any private key. Previews are excluded because they use fake data |
+| Dashboard | A local web UI over the same functions: 21 routes, one action at a time, live SSE log streaming, per-launch random token on every API call, bound to 127.0.0.1 only, with a strict Content-Security-Policy |
+| Tunnels | Forwards each Spark UI to the laptop over the existing SSH connection (master, running job, every worker, standby master, history), offsetting ports by 10000 and stepping to the next free one if busy |
+
+---
+
+## 10. What we do that native Spark does not
+
+The distinction matters, so it is stated precisely. **Spark 3.5.10 provides the execution engine, the standalone cluster manager, RDD lineage, task retry, speculative execution, the History Server and ZooKeeper-based master recovery.** We did not write any of that, and this report does not claim to. What did not exist before we wrote it is the layer around Spark: the part that turns a pile of machines into a cluster you can rebuild, audit, extend and prove.
+
+**1. A control plane that did not exist.** A stock Spark install gives you `start-master.sh` and `start-slaves.sh` and a hand-edited `spark-env.sh` per machine. Ours replaces that with one command and a data file: `up` provisions every node, starts services under systemd and verifies the result. Setting up Spark by hand is error-prone and differs node to node; ours is repeated identically, and re-running it is a no-op.
+
+**2. Multi-cluster operation.** Native Spark has no notion of "a fleet of clusters managed from one place." Spark's standalone recovery is per-cluster, driven by a ZooKeeper ensemble that belongs to that cluster; there is no Spark concept of a second cluster with its own identity. Ours is defined by project roots, so N independent clusters coexist with separate inventories, separate vaults and **separate control keys**, verified in Section 2.3. Nothing in the tool names a machine or a head node.
+
+**3. Credential handling.**
+- Native: passwords are typed during provisioning, or keys are copied by hand. There is no store, no registry and no audit trail.
+- Ours: an encrypted vault, a key registry recording every key on every host with a fingerprint, and an append-only audit log. Revocation is one command and it actually removes the key from the node. Passwords stop being needed the moment bootstrap finishes, except for `sudo`.
+
+**4. Provisioning that refuses to guess.**
+- Stock Spark trusts that you installed the same Python everywhere. We check the minor version on every node and fail loudly, because a mismatch breaks PySpark in ways that are hard to diagnose.
+- Stock Spark trusts whatever tarball you downloaded. We verify the SHA-512 against apache.org on each node.
+- Stock Spark trusts that you edited the config correctly. Our templates fail on a missing value instead of rendering `{{placeholder}}`.
+
+**5. Reversibility.** With stock Spark, turning off HA means remembering to remove ZooKeeper and editing units by hand. Our inventory is the single source of truth: switch a feature off, run `provision`, and the units that are no longer wanted are stopped, disabled and deleted.
+
+**6. Fault experiments as reproducible instruments, not demos by hand.** Spark documents that lineage recovers lost partitions. It does not provide a tool that starts a job, waits until a chosen worker is actually executing tasks, kills it, waits for completion, compares the result byte for byte against a baseline, restarts the node and confirms re-registration — and does that for five different failure modes, always restoring the cluster even when a step fails. Every number in Section 5 came from that instrument, and the raw logs are committed.
+
+**7. Measurement, not impressions.** The scaling numbers are the median of 3 repeats across 4 input sizes and 3 worker counts (36 runs), with speedup and efficiency derived from the measurements. Stock Spark gives you a job's duration; it does not give you a harness that varies the two dimensions that matter and reports what it found — including the honest result that 100 MB is too small to scale.
+
+**8. Evidence that the hardware is real.** `facts` reads the DMI tables (`/sys/class/dmi/id`) per node and reports `systemd-detect-virt = none` — the answer to "isn't this just a VM setup?" — and packages it into a self-contained HTML report anyone can open without access to the lab.
+
+**9. Audited publishing.** `archive` is the only path from the working folder to committed results, and it refuses any file containing a secret. Native Spark has no concept of results leaving the machine, and it has no secret scanner.
+
+**10. The dashboard.** Spark ships a UI for Spark's own internals. Ours drives the whole system — bootstrap, provisioning, word count, all five failure demos, the benchmark, evidence and archive — over the same library calls the CLI uses, with actions serialised so two dangerous operations cannot overlap, and bound to localhost behind a per-launch token.
+
+### What is native, and what we only configured
+
+| Capability | Where it comes from |
+|------------|---------------------|
+| Executors, tasks, stages, shuffles | Spark |
+| RDD lineage and partition recomputation | Spark |
+| `spark.task.maxFailures=4`, `ExecutorLostFailure` handling | Spark (we set the value) |
+| Speculative execution | Spark (we provoke it) |
+| `FetchFailed` → stage resubmission | Spark |
+| History Server | Spark (we package it as a unit) |
+| ZooKeeper HA, `spark.deploy.recoveryMode=ZOOKEEPER` | Spark + ZooKeeper (we install, configure and measure it) |
+| Web UIs on 8080 / 4040 | Spark |
+
+### What we deliberately do not do
+
+- **Federate clusters.** We operate N clusters independently; we do not schedule one job across them, move data between them or share a master. That is a different system.
+- **Replace HDFS.** Input files are copied to each node and verified. A distributed filesystem would let Spark schedule tasks where the data already is; that is listed as future work, not claimed as done.
+- **Restart a dead driver.** Jobs run in client mode, so the driver is the `spark-submit` process on system-01. If that dies the job is lost. `--deploy-mode cluster --supervise` is the fix and is not implemented.
+- **Survive losing every worker.** There is one master and three workers; losing all three means the job cannot finish, which is a property of a 4-machine lab rather than an oversight.
+
+---
+
+## 11. Conclusion
 
 We built a four-node Apache Spark cluster on physical hardware and verified it with real measurements:
 
 - Word Count runs on all 72 cores and produces an answer identical to a single-machine count.
 - Spark recovered from five different kinds of failure: a lost worker, a lost worker during the shuffle, a slow worker, two lost workers, and a lost master. Each time the result was unchanged. The mechanisms were task retry, lineage-based recomputation, stage resubmission, speculative execution and ZooKeeper leader election.
 - The scaling benchmark measured 2.28× speedup on three workers for a 2 GB input. It also showed the limits of parallelism on small inputs.
+- The system around Spark is a real control plane, not a script: it provisions from a data file, isolates N clusters from one another (Section 2.3), keeps credentials in an encrypted vault under an audited key registry, instruments five failure modes reproducibly, and produces a secret-scanned evidence trail for every number in this report.
 
 **Future work**
 - Use HDFS or another shared filesystem instead of copying input files to every node, so tasks can be scheduled where their data lives.
 - Run an external shuffle service, so losing an executor does not lose its shuffle files.
-- Use a dedicated gateway machine for the driver.
+- Use a dedicated gateway machine for the driver, or `--deploy-mode cluster --supervise`, so a dead driver does not lose the job.
 - Benchmark larger inputs to measure efficiency closer to the linear limit.
+- A jobs API that submits to whichever of several clusters is free — the step from multi-cluster *operation* to multi-cluster *scheduling*.
 
 ---
 
@@ -433,6 +600,20 @@ python -m clusterctl tunnel                                              # Spark
 python -m clusterctl dashboard                                           # web dashboard
 python -m clusterctl evidence                                            # offline evidence report
 python -m clusterctl archive                                             # copy results into docs/results (secret-scanned)
+```
+
+**Several independent clusters.** Each project root is one cluster. Nothing else is needed:
+
+```powershell
+$env:CLUSTERCTL_HOME = "C:\clusters\alpha"      # or just cd into the folder
+python -m clusterctl init --jump QWERTY-GPU-clg   # its own control key, vault, inventory
+python -m clusterctl up                           # provision + start + verify that cluster only
+
+$env:CLUSTERCTL_HOME = "C:\clusters\beta"       # a second, unrelated cluster
+python -m clusterctl init --jump QWERTY-GPU-clg   # a different control key
+python -m clusterctl up
+
+python -m clusterctl dashboard --port 8766        # second root needs its own port
 ```
 
 ## Appendix B: Where to find the evidence

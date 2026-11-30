@@ -33,6 +33,8 @@ The same setup works for 4 machines or for 100. Add a machine to a file and run 
 
 Passwords are used only twice: on first contact, to install the laptop's key, and for `sudo`. From then on, logins use keys.
 
+Everything in that table is relative to one **project root**: the directory you run `clusterctl` from, or the directory named by the `CLUSTERCTL_HOME` environment variable (there is no `--home` flag; the variable picks the root). One root is one cluster. Run it from a second folder and you get a second cluster, with its own machine list, its own vault and its own control key; neither can see or act on the other. That makes it multi-cluster, not a scheduler across clusters: a job still goes to exactly one master. Any number of independent clusters can be operated side by side.
+
 ## Quick start
 
 ```powershell

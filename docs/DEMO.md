@@ -126,6 +126,7 @@ Pick whichever ones the evaluator's questions lead to. [ADVANCED.md](ADVANCED.md
 3. **`clusterctl demo shuffle`** (about 2 min). A worker is lost during the shuffle, giving `FetchFailed`, then Spark resubmits the map stage, and the result is identical.
 4. **`clusterctl demo straggler`** (about 2 min). A real CPU throttle slows one worker, then Spark launches speculative copies, and the copy that finishes first wins.
 5. **`clusterctl demo master-failover`** (about 3 min, HA must be enabled). The master is killed, ZooKeeper elects the standby, and the job still finishes.
+6. **A second cluster** (30 s, no hardware needed). Set `CLUSTERCTL_HOME` to a new empty folder and run `python -m clusterctl init`. You will be asked for a master password of at least 8 characters. The new root gets its own control key, its own inventory and its own vault — nothing of the first cluster. Say: *"a cluster is a folder, so the system is not tied to these four machines."* [ADVANCED.md](ADVANCED.md) §5.
 
 ## If something goes wrong on the day
 

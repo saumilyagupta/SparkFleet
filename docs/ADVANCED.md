@@ -1,6 +1,6 @@
 # Advanced demonstrations
 
-These four extras go beyond the assignment. Each one answers a question an evaluator is likely to ask. Every result quoted here comes from a real run on our 4 lab machines. The raw files are in `results/`, and copies are kept in `docs/evidence/`.
+These five extras go beyond the assignment. Each one answers a question an evaluator is likely to ask. Every result quoted here comes from a real run on our 4 lab machines — except the two-cluster check in §5, which is stated where it is described. The raw files are in `results/`, and copies are kept in `docs/evidence/`.
 
 | Demo | The question it answers | Command |
 |------|------------------------|---------|
@@ -8,6 +8,7 @@ These four extras go beyond the assignment. Each one answers a question an evalu
 | Scaling benchmark | "Why use a cluster at all? How well does it scale?" | `clusterctl bench` |
 | Advanced fault scenarios | "What else can Spark survive besides losing one worker?" | `clusterctl demo shuffle`, `demo straggler`, `demo cascade` |
 | Master high availability | "What if the *master* dies? Isn't that a single point of failure?" | `clusterctl demo master-failover` |
+| Several independent clusters | "Is this tied to these four machines? What if the lab gave you a second set?" | `CLUSTERCTL_HOME=<folder> clusterctl init …` |
 
 ---
 
@@ -132,3 +133,39 @@ Each scenario:
 **Reversibility:** set `ha_enabled: false` in `inventory.yaml` and run `clusterctl provision`. That removes ZooKeeper and the standby master from the machines, because provision deletes any managed service a host no longer needs.
 
 **Honest limit:** the **driver** still runs in client mode on system-01. HA protects the *master* service, not the machine the driver runs on. For PySpark, the standalone cluster manager does not support cluster deploy mode, which would be needed to supervise drivers. In production you would run the driver on a separate gateway machine.
+
+---
+
+## 5. Several independent clusters in one system
+
+**The problem:** every cluster tool assumes it owns the whole world. The question an evaluator asks is "is this hard-wired to *your* four machines?"
+
+**How it works.** A cluster is a folder. `clusterctl` resolves everything it touches — `inventory.yaml`, `secrets.vault`, `keys/`, `results/` — relative to one **project root**, which is the working directory or `$CLUSTERCTL_HOME` (`clusterctl/paths.py`). There is no global state file: the only `Path.home()` in the package is in `jump.py`, reading the SSH config for the bastion alias.
+
+So a second root is a second cluster, with its own machine list, its own encrypted vault and **its own control key**. Nothing in the tool names a machine or a head node, which is also why growing one cluster from 4 nodes to 100 is a data change.
+
+```powershell
+$env:CLUSTERCTL_HOME = "C:\clusters\alpha"
+python -m clusterctl init --jump QWERTY-GPU-clg
+python -m clusterctl up
+
+$env:CLUSTERCTL_HOME = "C:\clusters\beta"     # a different, unrelated cluster
+python -m clusterctl init --jump QWERTY-GPU-clg
+python -m clusterctl up
+python -m clusterctl dashboard --port 8766    # one dashboard per root
+```
+
+**Measured, as a rehearsal on the laptop** (two empty roots, placeholder IPs — no second set of lab machines existed):
+
+| Check | `alpha` | `beta` |
+|-------|---------|--------|
+| Own control key | `SHA256:s0w7U2g7…` | `SHA256:kU1FXb1e…` |
+| Hosts after importing two into `alpha` | `alpha-a`, `alpha-b` | *(none)* |
+| Vault after the same import | 2 passwords | *(empty)* |
+| After `vault remove alpha-b` in `alpha` | 1 password | *(empty)* |
+
+`beta`, selected through `CLUSTERCTL_HOME`, never saw `alpha`'s hosts, passwords or key.
+
+**Honest limit 1:** this is multi-cluster *operation*, not multi-cluster *scheduling*. Each job still goes to exactly one master. Nothing federates the clusters, moves data between them or shares a master.
+
+**Honest limit 2:** two roots must not point at the same PCs. Ports are configurable, but the systemd unit names and the `/etc/hosts` block are per node, so a second root would overwrite the first one's units. Independence needs separate state *and* separate machines.
