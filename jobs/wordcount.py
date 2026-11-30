@@ -5,7 +5,7 @@ Pipeline:  textFile -> flatMap(tokenize) -> map(word, 1) -> reduceByKey(+) -> so
 Run on the cluster (from the master node):
     spark-submit --master spark://<master-ip>:7077 wordcount.py \
         --input file:///opt/spark-data/input/corpus.txt \
-        --output /opt/spark-data/output/wordcount.tsv --partitions 24
+        --output /opt/spark-data/output/wordcount.tsv --partitions 72
 
 --delay-ms makes every partition sleep before working. It exists only so the
 failure-recovery demo has time to kill a worker while tasks are running.
