@@ -36,3 +36,8 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Office lock files created while a deck is open
+~$*.pptx
+~$*.docx
+~$*.xlsx
