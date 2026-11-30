@@ -41,3 +41,9 @@ htmlcov/
 ~$*.pptx
 ~$*.docx
 ~$*.xlsx
+
+# Scratch paths recorded by ad-hoc runs
+.benchlog
+
+# Deck build scratch (not part of the project)
+tmp_ppt/
