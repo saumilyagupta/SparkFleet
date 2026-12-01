@@ -14,6 +14,7 @@ from clusterctl.runner import HostResult, run_parallel
 from clusterctl.ssh import HostSession, RemoteError
 
 VERIFY_TIMEOUT_S = 120
+OPTIONAL_SERVICES = frozenset({"spark-history"})
 POLL_S = 3
 
 # Executed on the master with its own python3, so the laptop needs no route to port 8080.
@@ -27,42 +28,72 @@ _FETCH_JSON = (
 )
 
 
-def fetch_json(session: HostSession, url: str) -> dict | list:
-    out = session.run(f"python3 -c {shlex.quote(_FETCH_JSON)} {shlex.quote(url)}").out
+def fetch_json(session: HostSession, url: str, timeout: int = 60) -> dict | list:
+    out = session.run(f"python3 -c {shlex.quote(_FETCH_JSON)} {shlex.quote(url)}", timeout=timeout).out
     data = json.loads(out or "{}")
     if isinstance(data, dict) and "_error" in data:
         raise RemoteError(f"GET {url}: {data['_error']}")
     return data
 
 
-def master_url(ctx: Context) -> str:
+def master_url(ctx: Context, host: Host | None = None) -> str:
     cfg = ctx.inventory.cluster
-    return f"http://{ctx.inventory.master.ip}:{cfg.master_ui_port}/json/"
+    return f"http://{(host or ctx.inventory.master).ip}:{cfg.master_ui_port}/json/"
 
 
 def master_state(ctx: Context) -> dict:
-    with ctx.session(ctx.inventory.master) as s:
-        return fetch_json(s, master_url(ctx))
+    """State of the ACTIVE master. With HA, the first master reporting ALIVE wins
+    (a STANDBY knows no workers); without HA this is simply the one master."""
+    rank = {"ALIVE": 0, "RECOVERING": 1, "COMPLETING_RECOVERY": 1, "STANDBY": 2}
+    best, last_error = None, None
+    for host in ctx.inventory.masters:
+        try:
+            with ctx.session(host) as s:
+                state = fetch_json(s, master_url(ctx, host))
+        except Exception as exc:  # noqa: BLE001 - try the next master
+            last_error = exc
+            continue
+        if state.get("status") == "ALIVE" or len(ctx.inventory.masters) == 1:
+            return state
+        if best is None or rank.get(state.get("status"), 3) < rank.get(best.get("status"), 3):
+            best = state
+    if best is not None:
+        return best
+    raise last_error if isinstance(last_error, RemoteError) else RemoteError(f"no master reachable: {last_error}")
+
+
+def service_command(services: tuple[str, ...], action: str) -> str:
+    """systemctl chain for one host. Optional services (History Server) never fail the
+    operation; they start after and stop before the core daemons."""
+    core = [f"systemctl {action} {svc}" for svc in services if svc not in OPTIONAL_SERVICES]
+    optional = [f"(systemctl {action} {svc} || true)" for svc in services if svc in OPTIONAL_SERVICES]
+    return " && ".join(optional + core if action == "stop" else core + optional) or "true"
 
 
 def _systemctl(ctx: Context, hosts: tuple[Host, ...], action: str, label: str) -> list[HostResult]:
     def act(host: Host) -> str:
         services = services_for(ctx.inventory, host)
         with ctx.session(host, need_sudo=True) as s:
-            s.sudo(" && ".join(f"systemctl {action} {svc}" for svc in services))
+            s.sudo(service_command(services, action))
         return f"{action} {', '.join(services)}"
 
     return run_parallel(hosts, act, ctx.reporter, label)
 
 
 def start(ctx: Context, hosts: tuple[Host, ...]) -> list[HostResult]:
-    """Master first, then workers, so workers register immediately."""
+    """ZooKeeper hosts first (HA quorum), then the primary master, then everyone else,
+    so masters can elect a leader and workers register immediately."""
     master = ctx.inventory.master
+    zk_names = {z.name for z in ctx.inventory.zookeepers}
     results = []
+    zk_first = tuple(h for h in hosts if h.name in zk_names and h != master)
+    if zk_first:
+        results += _systemctl(ctx, zk_first, "start", "start")
+        time.sleep(POLL_S)
     if master in hosts:
         results += _systemctl(ctx, (master,), "start", "start")
         time.sleep(POLL_S)
-    others = tuple(h for h in hosts if h != master)
+    others = tuple(h for h in hosts if h != master and h not in zk_first)
     return results + _systemctl(ctx, others, "start", "start")
 
 
@@ -114,13 +145,49 @@ def _app_row(app: dict, state: str) -> dict:
     }
 
 
+HISTORY_LIMIT = 200
+
+
+def history_row(app: dict) -> dict:
+    """A History Server application -> the same row shape as the master's (cores unknown)."""
+    attempt = (app.get("attempts") or [{}])[-1]
+    return {
+        "id": app.get("id"), "name": app.get("name"), "cores": app.get("coresGranted"),
+        "memory_per_executor_mb": app.get("memoryPerExecutorMB"),
+        "started": attempt.get("startTimeEpoch"), "duration_s": round((attempt.get("duration") or 0) / 1000, 1),
+        "state": "FINISHED" if attempt.get("completed") else "RUNNING", "user": attempt.get("sparkUser"),
+    }
+
+
+def merge_history(master_rows: list[dict], history_rows: list[dict]) -> list[dict]:
+    """Master rows win (they know the cores each app got); the History Server fills in apps
+    the master forgot because it restarted. Running first, then newest first."""
+    by_id = {r["id"]: r for r in history_rows if r.get("id")}
+    by_id.update({r["id"]: r for r in master_rows if r.get("id")})
+    rows = list(by_id.values())
+    rows.sort(key=lambda r: (r.get("state") != "RUNNING", -(r.get("started") or 0)))
+    return rows
+
+
+def _history_server_apps(ctx: Context) -> list[dict]:
+    cfg = ctx.inventory.cluster
+    if not cfg.history_server:
+        return []
+    url = f"http://{ctx.inventory.master.ip}:{cfg.history_ui_port}/api/v1/applications?limit={HISTORY_LIMIT}"
+    try:
+        with ctx.session(ctx.inventory.master) as s:
+            return [history_row(a) for a in fetch_json(s, url, timeout=20)]
+    except Exception:  # noqa: BLE001 - history is a bonus source; the master list still works
+        return []
+
+
 def job_history(ctx: Context) -> dict:
-    """Every application the master has seen since it started (running first, newest first)."""
+    """Every application run on the cluster: the master's list (since it last started) plus the
+    History Server's (survives master restarts). Running first, newest first."""
     state = master_state(ctx)
-    active = [_app_row(a, "RUNNING") for a in state.get("activeapps", [])]
-    done = [_app_row(a, "FINISHED") for a in state.get("completedapps", [])]
-    done.sort(key=lambda r: r.get("started") or 0, reverse=True)
-    return {"master": state.get("url"), "apps": active + done}
+    master_rows = ([_app_row(a, "RUNNING") for a in state.get("activeapps", [])]
+                   + [_app_row(a, "FINISHED") for a in state.get("completedapps", [])])
+    return {"master": state.get("url"), "apps": merge_history(master_rows, _history_server_apps(ctx))}
 
 
 @dataclass(frozen=True)

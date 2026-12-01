@@ -27,6 +27,9 @@ Group project, IBD course. Team 2.
   └─────────────────────────────────────────────────────────────────────────────────┘
 ```
 
+![The cluster at a glance](images/dashboard-cluster.png)
+*The dashboard one minute after `up`: the same topology, measured live — master ALIVE with 3/3 workers at 72 cores, each machine's CPU next to the Spark cores it is running.*
+
 - **Cluster manager:** Spark standalone. The master tracks workers through heartbeats and hands out executors.
 - **Deploy mode:** client. The driver (`spark-submit`) runs on system-01, next to the master.
 - **Storage:** each node has the input at the same local path. `clusterctl data push` copies it there and checks it with SHA-256. We have no HDFS.
@@ -43,22 +46,36 @@ We automated the whole setup with a Python tool, so the cluster can be rebuilt w
 
 | Module | Responsibility |
 |--------|----------------|
+| `paths.py` | Project root = one cluster. Every path (inventory, vault, keys, results) is relative to it, so `CLUSTERCTL_HOME` or a different working directory selects a different cluster |
 | `inventory.py` | Validated, immutable model of `inventory.yaml`: hosts, roles and cluster settings |
 | `vault.py` | Encrypted password store (scrypt + Fernet) |
 | `systems_import.py` | Turns the lab's `systems.json` into the inventory and the vault, and picks the master (never the laptop) |
 | `jump.py`, `ssh.py` | Paramiko sessions through the jump host: `sudo` with the password sent on stdin, SFTP, and pinned host keys |
 | `keys.py`, `bootstrap.py` | Installs the control key, creates a key on each node, and keeps the key registry and audit log |
-| `provision.py` | Idempotent steps: preflight, apt packages, Python consistency check, Spark install verified by SHA-512, config templates, systemd units, `/etc/hosts`, ufw |
+| `provision.py`, `spark_dist.py` | Idempotent steps: preflight, apt packages, Python consistency check, Spark download verified by SHA-512, config templates, systemd units, `/etc/hosts`, ufw |
 | `cluster_ops.py` | Start, stop, verify, and status (reads the master's `/json/` endpoint) |
 | `workload.py` | Distributes data, runs Word Count, and runs the failure demo |
-| `tunnel.py` | Forwards the Spark web UIs to the laptop |
-| `dashboard/` | Local web UI over the same functions |
+| `scenarios.py` | The extra fault scenarios: shuffle-time loss, straggler, cascade |
+| `ha.py` | ZooKeeper ensemble, standby master, and the measured failover demo |
+| `bench.py`, `scaling.py` | Scaling benchmark (median of repeats) and the helpers that turn its JSON into a table and a chart |
+| `monitor.py` | Live CPU/memory/Spark cores per node from `/proc` |
+| `facts.py` | Physical-machine proof from the DMI tables |
+| `results.py` | Parses driver logs and writes machine-readable run summaries |
+| `evidence.py` | One self-contained offline HTML evidence report |
+| `archive.py` | Copies results into `docs/results/` after scanning every file for secrets |
+| `tunnel.py` | Forwards the Spark web UIs to the laptop, stepping to the next free port |
+| `dashboard/` | Local web UI over the same functions, one action at a time, token on every call |
 
 Design choices:
 
 - **Secrets never reach git.** Passwords are only in the encrypted vault, and after bootstrap all access uses keys. `.gitignore` blocks the vault, the keys, `systems.json`, CSV files and the real inventory.
 - **Every step can be re-run.** Each step checks the current state before changing anything, so running `up` twice is safe and adding a node touches only that node.
 - **Daemons run under systemd** instead of `start-all.sh`. They restart on crash, start at boot, and the master does not need SSH access to the workers to start them.
+- **A cluster is a folder, not an installation.** Inventory, vault, keys and results are all relative to the project root: the directory you run `clusterctl` from, or the one named by the `CLUSTERCTL_HOME` environment variable (`clusterctl/paths.py`). The CLI has no `--home` flag; setting the variable is how you pick a root. A second, third or Nth cluster is therefore just another folder with its own machine list, its own encrypted passwords and its own control key; the two cannot see or reach each other. Nothing in the tool names a machine, so growing a cluster from 4 to 100 is a data change and not a code change. What this does *not* give you is one job spanning several clusters: each cluster has its own master, and a job still goes to exactly one of them.
+
+  Verified on the laptop as a rehearsal, with two empty roots and placeholder IPs (no second set of lab machines existed). `alpha` and `beta` each created their own control key — `SHA256:s0w7U2g7…` and `SHA256:kU1FXb1e…`. After two hosts were imported into `alpha`, `alpha` listed both hosts and stored both passwords, while `beta` (selected through `CLUSTERCTL_HOME`) still had an empty inventory and an empty vault.
+
+  Two roots must not point at the same PCs: the systemd unit names and the `/etc/hosts` block are per node, so a second root would overwrite the first one's. Independence comes from separate state *and* separate machines.
 
 ## 4. The Word Count program
 

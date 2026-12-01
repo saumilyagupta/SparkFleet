@@ -227,7 +227,31 @@ def cmd_up(paths: ProjectPaths, args: argparse.Namespace) -> int:
 
 def cmd_data(paths: ProjectPaths, args: argparse.Namespace) -> int:
     ctx = make_context(paths)
-    print(workload.push_data(ctx, Path(args.file)))
+    if args.action == "push":
+        print(workload.push_data(ctx, Path(args.file)))
+    elif args.action == "generate":
+        from clusterctl.bench import generate_on_cluster
+
+        info = generate_on_cluster(ctx, args.size_mb, with_reference=not args.no_reference)
+        print(f"{info['name']} on every node; use: clusterctl run --input {info['name']}")
+    elif args.action == "clean":
+        from clusterctl.bench import clean_generated
+
+        clean_generated(ctx)
+    return 0
+
+
+def cmd_bench(paths: ProjectPaths, args: argparse.Namespace) -> int:
+    from clusterctl.bench import run_benchmark
+
+    sizes = tuple(int(x) for x in args.sizes.split(","))
+    report = run_benchmark(make_context(paths), sizes_mb=sizes, repeats=args.repeats,
+                           max_workers=args.max_workers)
+    print(f"{'size':>7} {'workers':>7} {'median':>8} {'speedup':>8} {'effic.':>7} {'MB/s':>7}")
+    for r in report["table"]:
+        print(f"{r['size_mb']:>5}MB {r['workers']:>7} {r['median_s']:>7}s {r['speedup']:>8} "
+              f"{r['efficiency']:>7} {r['throughput_mb_s']:>7}")
+    print(f"correct vs single-machine reference: {report['correct_vs_reference']}")
     return 0
 
 
@@ -239,8 +263,22 @@ def cmd_run(paths: ProjectPaths, args: argparse.Namespace) -> int:
 
 def cmd_demo(paths: ProjectPaths, args: argparse.Namespace) -> int:
     ctx = make_context(paths, with_vault=True)
-    workload.demo_failure(ctx, args.input, mode=args.mode, victim_name=args.victim,
-                          waves=args.waves, delay_ms=args.delay_ms)
+    if args.scenario == "failure":
+        workload.demo_failure(ctx, args.input, mode=args.mode, victim_name=args.victim,
+                              waves=args.waves, delay_ms=args.delay_ms)
+        return 0
+    if args.scenario == "master-failover":
+        from clusterctl.ha import demo_master_failover
+
+        d = demo_master_failover(ctx, args.input)
+        print(f"master failover: new master {d['new_master']['name']}, identical={d['identical']}")
+        return 0
+    from clusterctl.scenarios import run_scenario
+
+    d = run_scenario(ctx, args.scenario)
+    print(f"{args.scenario}: identical={d['identical']} lost_tasks={d['lost_tasks']} "
+          f"fetch_failed={d['fetch_failed']} resubmitted={d['resubmit_count']} "
+          f"speculatable={d['speculatable']} speculative_wins={d['speculative_wins']}")
     return 0
 
 
@@ -267,7 +305,7 @@ def cmd_history(paths: ProjectPaths, args: argparse.Namespace) -> int:
     history = cluster_ops.job_history(make_context(paths))
     print(f"applications on {history['master']}:")
     for a in history["apps"]:
-        print(f"  {a['id']:<26} {a['state']:<9} cores={a['cores']:<3} {a['duration_s']:>7}s  {a['name']}")
+        print(f"  {a['id']:<26} {a['state']:<9} cores={a['cores'] if a['cores'] is not None else '-'!s:<3} {a['duration_s']:>7}s  {a['name']}")
     return 0
 
 
@@ -277,6 +315,57 @@ def cmd_evidence(paths: ProjectPaths, args: argparse.Namespace) -> int:
     report = generate_report(make_context(paths))
     print(f"evidence report: {report}")
     return 0
+
+
+def cmd_monitor(paths: ProjectPaths, args: argparse.Namespace) -> int:
+    from clusterctl.monitor import Sampler
+
+    sampler = Sampler(make_context(paths)).start()
+    print("live load every 3 s; Ctrl+C to stop")
+    try:
+        while True:
+            time.sleep(sampler.interval_s)
+            rows = []
+            for n in sampler.snapshot()["nodes"]:
+                p = n["latest"] or {}
+                cpu = "-" if p.get("cpu") is None else f"{p['cpu']:5.1f}%"
+                mem = "-" if p.get("mem") is None else f"{p['mem']:5.1f}%"
+                rows.append(f"  {n['name']:<11} {n['role']:<7} cpu {cpu:>7}  mem {mem:>7}  "
+                            f"load {p.get('load', '-')!s:<5} spark cores {p.get('spark_cores', 0):>3}  {n['status'][:40]}")
+            print(time.strftime("%H:%M:%S"), *rows, sep="\n", flush=True)
+    except KeyboardInterrupt:
+        sampler.stop()
+        return 0
+
+
+def cmd_ha(paths: ProjectPaths, args: argparse.Namespace) -> int:
+    from clusterctl.ha import master_states, zookeeper_status
+
+    ctx = make_context(paths)
+    cfg = ctx.inventory.cluster
+    print(f"master HA: {'ENABLED' if cfg.ha_enabled else 'disabled'}   master URL: {ctx.inventory.spark_master_url}")
+    for m in master_states(ctx):
+        extra = f"workers={m['alive_workers']}" if "alive_workers" in m else m.get("error", "")
+        print(f"  master     {m['name']:<11} {m['ip']:<15} {m['status']:<11} {extra}")
+    for z in zookeeper_status(ctx):
+        print(f"  zookeeper  {z['name']:<11} {z['ip']:<15} {z['mode']}")
+    return 0
+
+
+def cmd_archive(paths: ProjectPaths, args: argparse.Namespace) -> int:
+    from clusterctl.archive import archive
+
+    secrets: tuple[str, ...] = ()
+    if paths.vault.exists():
+        vault = open_vault(paths)
+        secrets = tuple(s for s in (vault.get(n) for n in vault.names()) if s)
+    result = archive(paths, secrets)
+    for name in result.copied:
+        print(f"  copied     docs/results/{name}")
+    for name in result.refused:
+        print(f"  REFUSED    {name}")
+    print(f"{len(result.copied)} copied, {len(result.unchanged)} unchanged, {len(result.refused)} refused")
+    return 1 if result.refused else 0
 
 
 def cmd_tunnel(paths: ProjectPaths, args: argparse.Namespace) -> int:
@@ -358,6 +447,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("data", help="copy an input file to every node")
     dsub = sp.add_subparsers(dest="action", required=True)
     d = dsub.add_parser("push"); d.add_argument("file")
+    g = dsub.add_parser("generate", help="create corpus-<N>mb.txt on the master and copy to workers")
+    g.add_argument("--size-mb", type=int, required=True)
+    g.add_argument("--no-reference", action="store_true", help="skip the single-machine reference count")
+    dsub.add_parser("clean", help="delete generated corpus-*mb.txt files from every node")
     sp.set_defaults(fn=cmd_data)
 
     sp = sub.add_parser("run", help="run Word Count on the cluster")
@@ -366,21 +459,35 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--top", type=int, default=20)
     sp.set_defaults(fn=cmd_run)
 
+    sp = sub.add_parser("bench", help="scaling benchmark: time vs workers and input size")
+    sp.add_argument("--sizes", default="100,500,1000,2000", help="comma-separated MB sizes")
+    sp.add_argument("--repeats", type=int, default=3)
+    sp.add_argument("--max-workers", type=int)
+    sp.set_defaults(fn=cmd_bench)
+
     sp = sub.add_parser("demo", help="failure-recovery demo")
-    sp.add_argument("scenario", choices=["failure"])
-    sp.add_argument("--input", required=True)
+    sp.add_argument("scenario", choices=["failure", "shuffle", "straggler", "cascade", "master-failover"],
+                    help="failure: kill a busy worker | shuffle: kill during the shuffle read | "
+                         "straggler: throttle a worker, speculative execution | cascade: two workers die")
+    sp.add_argument("--input", default="corpus.txt", help="input for the 'failure' scenario")
     sp.add_argument("--mode", choices=["worker", "executor"], default="worker")
     sp.add_argument("--victim", help="worker name to kill (default: first busy worker)")
     sp.add_argument("--waves", type=int, default=4, help="partitions = cores x waves")
     sp.add_argument("--delay-ms", type=int, default=12000)
     sp.set_defaults(fn=cmd_demo)
 
+    sub.add_parser("ha", help="master HA status: masters (ALIVE/STANDBY) and ZooKeeper modes"
+                   ).set_defaults(fn=cmd_ha)
+
     sp = sub.add_parser("facts", help="hardware/OS facts per node (physical-machine proof)")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(fn=cmd_facts)
+    sub.add_parser("monitor", help="live CPU/memory/Spark cores per node").set_defaults(fn=cmd_monitor)
     sub.add_parser("history", help="applications the master has run").set_defaults(fn=cmd_history)
     sub.add_parser("evidence", help="write an offline HTML evidence report to results/").set_defaults(fn=cmd_evidence)
 
+    sub.add_parser("archive", help="copy results into docs/results/ (secret-scanned) for committing"
+                   ).set_defaults(fn=cmd_archive)
     sub.add_parser("tunnel", help="forward Spark web UIs to localhost").set_defaults(fn=cmd_tunnel)
 
     sp = sub.add_parser("dashboard", help="local web dashboard")

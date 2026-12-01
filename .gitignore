@@ -23,9 +23,11 @@ inventory.tmp
 
 # Generated / large
 cache/
-results/
+/results/
 *.tgz
 corpus*.txt
+# Ad-hoc screenshots taken while checking the dashboard
+_dash*.png
 
 # Python
 .venv/
@@ -34,3 +36,14 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Office lock files created while a deck is open
+~$*.pptx
+~$*.docx
+~$*.xlsx
+
+# Scratch paths recorded by ad-hoc runs
+.benchlog
+
+# Deck build scratch (not part of the project)
+tmp_ppt/

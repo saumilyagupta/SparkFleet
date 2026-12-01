@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
   <script src="/static/evidence.js" defer></script>
+  <script src="/static/advanced.js" defer></script>
+  <script src="/static/scaling.js" defer></script>
 </head>
 <body>
   <div id="banner" class="banner" role="alert" hidden></div>
@@ -45,6 +47,14 @@
       <div id="ev-glance" class="glance" aria-live="polite"></div>
     </section>
 
+    <section class="panel span-full" aria-labelledby="h-load">
+      <div class="panel-head">
+        <h2 id="h-load">Live load</h2>
+        <span class="muted mono small">CPU % per machine, sampled every 3 s · amber = cores Spark is using right now</span>
+      </div>
+      <div id="adv-load" class="load-grid" aria-live="off"></div>
+    </section>
+
     <section class="panel span-full" aria-labelledby="h-nodes">
       <div class="panel-head">
         <h2 id="h-nodes">Physical nodes</h2>
@@ -78,6 +88,14 @@
         to watch the worker disappear and return.
       </p>
       <div id="ev-fail"></div>
+    </section>
+
+    <section class="panel span-full" aria-labelledby="h-scale">
+      <div class="panel-head">
+        <h2 id="h-scale">Scaling benchmark</h2>
+        <span id="sc-badge"></span>
+      </div>
+      <div id="sc-body"></div>
     </section>
 
     <section class="panel span-main" aria-labelledby="h-jobhist">
@@ -170,6 +188,27 @@
             <li><a href="http://localhost:18080" target="_blank" rel="noopener noreferrer">:18080 master</a></li>
             <li><a href="http://localhost:14040" target="_blank" rel="noopener noreferrer">:14040 running job</a></li>
           </ul>
+        </div>
+        <div class="group">
+          <h3>advanced</h3>
+          <div class="fields">
+            <button class="btn btn-danger" data-action="demo_failover" type="button">Master failover demo</button>
+            <button id="adv-ha" class="btn btn-ghost" type="button">HA status</button>
+            <button id="adv-archive" class="btn btn-ghost" type="button">Archive results</button>
+          </div>
+          <div class="fields">
+            <label>scenario<select id="p-scenario">
+              <option>shuffle</option><option>straggler</option><option>cascade</option>
+            </select></label>
+            <button class="btn btn-danger" data-action="demo_scenario" type="button">Run scenario</button>
+          </div>
+          <div class="fields">
+            <label>sizes MB<input id="p-sizes" value="100,500,1000,2000" pattern="\d+(\s*,\s*\d+)*"></label>
+            <label>repeats<input id="p-repeats" type="number" min="1" max="5" value="3"></label>
+            <label>max workers<input id="p-max-workers" type="number" min="1" placeholder="all"></label>
+            <button class="btn" data-action="bench" type="button">Run benchmark</button>
+          </div>
+          <p class="hint" id="adv-ha-out" role="status" hidden></p>
         </div>
         <div class="group">
           <h3>workload</h3>

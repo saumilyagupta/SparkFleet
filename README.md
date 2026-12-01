@@ -33,6 +33,8 @@ The same setup works for 4 machines or for 100. Add a machine to a file and run 
 
 Passwords are used only twice: on first contact, to install the laptop's key, and for `sudo`. From then on, logins use keys.
 
+Everything in that table is relative to one **project root**: the directory you run `clusterctl` from, or the directory named by the `CLUSTERCTL_HOME` environment variable (there is no `--home` flag; the variable picks the root). One root is one cluster. Run it from a second folder and you get a second cluster, with its own machine list, its own vault and its own control key; neither can see or act on the other. That makes it multi-cluster, not a scheduler across clusters: a job still goes to exactly one master. Any number of independent clusters can be operated side by side.
+
 ## Quick start
 
 ```powershell
@@ -67,6 +69,17 @@ python -m venv .venv
 ```
 
 Leave out `--jump` if your laptop can reach the machines directly.
+
+## What the cluster and the dashboard look like
+
+![The cluster at a glance](docs/images/dashboard-cluster.png)
+*The dashboard header while the cluster is running: master ALIVE with 3/3 workers and 72 cores, live CPU and Spark-core load per machine, the four physical machines, and the Word Count result.*
+
+![The full dashboard](docs/images/dashboard-full.png)
+*Every dashboard panel stacked: cluster status, live load, physical nodes, Word Count, failure recovery, the scaling benchmark, job history, the evidence report, the host cards, the vault, the action buttons, the live log, the key registry and the audit log.*
+
+![The operations buttons and the live log](docs/images/dashboard-operations.png)
+*The steps the tool takes in the system, driven from the browser: buttons for the failure demo, shuffle, straggler and cascade faults, master failover, the benchmark, the evidence report and the archive, with the live log of every step below them.*
 
 ## Adding machines later (5 or 100)
 
@@ -122,6 +135,10 @@ python -m clusterctl up --limit node-05,node-06
 - `/opt/spark/conf/spark-env.sh` and `spark-defaults.conf`, generated from `clusterctl/templates/`
 - The systemd unit `spark-master.service` on the master and `spark-worker.service` on each worker. Both are enabled at boot and restart on crash
 - A managed block in `/etc/hosts`, and ufw rules if ufw is active
+
+**Final project report (copy-ready):** [docs/PROJECT_REPORT.md](docs/PROJECT_REPORT.md), with all measured results, figures and analysis.
+
+**Advanced demos** (History Server, live load, scaling benchmark, shuffle/straggler/cascade faults, master HA): see [docs/ADVANCED.md](docs/ADVANCED.md).
 
 **Presenting the project?** Follow [docs/DEMO.md](docs/DEMO.md), a step-by-step evaluation runbook with a fallback plan.
 
